@@ -5,3 +5,4 @@ __pycache__/
 *.egg-info/
 dist/
 .claude/
+.vscode/PythonImportHelper-v2-Completion.json
