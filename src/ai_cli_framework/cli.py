@@ -8,16 +8,16 @@ from pathlib import Path
 import click
 from rich.prompt import Prompt
 
-from core.config import Config
-from core.llm_client import LLMClient
-from core.agent import Agent, ToolRegistry
-from core.session import Session
-from shortcuts.registry import ShortcutContext, ShortcutRegistry
-from shortcuts.builtins import register_builtins
-from tools.file_ops import FILE_TOOL_SCHEMAS
-from tools.shell import SHELL_TOOL_SCHEMA
-from tools.web_search import WEB_SEARCH_SCHEMA
-from utils.display import (
+from ai_cli_framework.core.config import Config
+from ai_cli_framework.core.llm_client import LLMClient
+from ai_cli_framework.core.agent import Agent, ToolRegistry
+from ai_cli_framework.core.session import Session
+from ai_cli_framework.shortcuts.registry import ShortcutContext, ShortcutRegistry
+from ai_cli_framework.shortcuts.builtins import register_builtins
+from ai_cli_framework.tools.file_ops import FILE_TOOL_SCHEMAS
+from ai_cli_framework.tools.shell import SHELL_TOOL_SCHEMA
+from ai_cli_framework.tools.web_search import WEB_SEARCH_SCHEMA
+from ai_cli_framework.utils.display import (
     console,
     display_welcome,
     display_assistant_header,
