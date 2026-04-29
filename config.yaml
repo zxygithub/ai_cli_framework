@@ -1,0 +1,23 @@
+# AI CLI Framework Configuration
+
+llm:
+  provider: deepseek          # openai | anthropic | ollama | custom
+  api_key: ${OPENAI_API_KEY}  # resolved from env var
+  model: deepseek-v4-flash
+  base_url: https://api.deepseek.com
+  temperature: 0.7
+  max_tokens: 4096
+  stream: true
+
+agent:
+  max_iterations: 10
+  system_prompt: "You are a helpful AI assistant running in a terminal. You have access to tools for running commands and managing files. Be concise and direct."
+
+display:
+  theme: dark               # dark | light
+  markdown: true            # render markdown in terminal
+  show_tool_calls: true     # show when agent uses tools
+
+history:
+  file: ~/.ai_cli_history.json
+  max_entries: 1000

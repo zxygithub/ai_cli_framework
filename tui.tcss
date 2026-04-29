@@ -1,0 +1,87 @@
+/* AIShell Textual CSS */
+
+AIShell, App {
+    background: $surface;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    margin: 0;
+    border: none;
+}
+
+Screen {
+    width: 100%;
+    height: 100%;
+    background: $surface;
+    border: none;
+    padding: 0;
+    margin: 0;
+}
+
+/* Override terminal-level background to match app surface */
+$background: $surface;
+
+#top-bar {
+    dock: top;
+    height: 2;
+}
+
+.header-bar {
+    height: 1;
+    background: $primary;
+    color: $text;
+    content-align: center middle;
+    text-style: bold;
+}
+
+.agent-bar {
+    height: 1;
+    background: #000000;
+    color: #ff8800;
+    content-align: left middle;
+    padding: 0 2;
+}
+
+#chat-log {
+    height: 1fr;
+    background: $surface;
+    padding: 0 2;
+}
+
+#input-container {
+    dock: bottom;
+    height: 5;
+    padding: 0;
+    background: $surface;
+    border-top: solid $primary;
+}
+
+#input-bar {
+    width: 1fr;
+    height: auto;
+    margin: 0 2;
+    padding: 0;
+}
+
+#footer-row {
+    dock: bottom;
+    height: 1;
+    layout: horizontal;
+    background: $primary-darken-3;
+}
+
+#footer-row Footer {
+    width: 1fr;
+    dock: none;
+    background: transparent;
+    color: #ff8800;
+}
+
+#version-text {
+    width: auto;
+    height: 1;
+    content-align: right middle;
+    padding: 0 2;
+    color: $text-muted;
+    text-style: dim;
+}

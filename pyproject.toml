@@ -1,0 +1,23 @@
+[project]
+name = "ai-cli-framework"
+version = "1.0.0"
+description = "Interactive LLM and Agent terminal interface"
+requires-python = ">=3.10"
+dependencies = [
+    "click>=8.1.0",
+    "rich>=13.0.0",
+    "openai>=1.0.0",
+    "pyyaml>=6.0",
+    "httpx>=0.25.0",
+    "textual>=2.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["core", "tools", "shortcuts", "utils"]
+
+[project.scripts]
+ai-cli = "main:main"
