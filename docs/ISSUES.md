@@ -29,6 +29,13 @@
 | 25 | `ctrl+shift+c` 复制功能 Footer 点击崩溃 | ✅ 已解决 | 直接移除该功能 |
 | 26 | 命令面板中新增 Help 入口 | ✅ 已解决 | `HelpProvider` 通过 `COMMANDS` 注册，`ctrl+p` 面板中显示 "Help — show all commands"，点击把 `/agent` 等全部命令解释写到对话区 |
 | 27 | 去掉 Footer 导致 palette 消失 | ✅ 已解决 | Footer 是 palette 的载体不能去掉，改为底部 `#bottom-bar` 容器同时容纳版本栏和 Footer |
+| 28 | 输入 `/` 无法弹出命令补全列表 | ✅ 已解决 | `CommandAutocomplete` 使用 `styles.display` 控制显示/隐藏，重写 `render()` 方法避免布局循环崩溃 |
+| 29 | 命令补全列表回车直接执行而非填入输入框 | ✅ 已解决 | `CommandInput._on_key` 中将 `enter` 键加入 `ac_nav_keys`，与 Tab 行为一致（选中到输入框） |
+| 30 | 异常日志未记录到文件 | ✅ 已解决 | 新增 `utils/logger.py` 模块，日志写入 `~/.ai_cli_logs/ai_cli.log`，添加 `sys.excepthook` 全局异常捕获 |
+| 31 | 助手回复宽度不足 | ✅ 已解决 | `#chat-log` padding 从 `0 2` 改为 `0 4`，增加内容区域宽度 |
+| 32 | 对话区域布局 | ✅ 已解决 | 用户消息和 AI 回复统一居左输出，宽度满屏 |
+| 33 | AI 回复宽度只有一半 | ✅ 已解决 | 流式输出时每 10 个 token 调用一次 `write` 导致回复被拆成多行短行，改为累积所有 token 后一次性写入 |
+| 34 | 用户输入和 AI 回复视觉区分 | ✅ 已解决 | 用户输入用 `grey11` 深灰背景，AI 回复用 `grey19` 浅灰背景，加 emoji 区分 |
 
 ## 图例
 
