@@ -2,6 +2,7 @@
 """Textual TUI application for the AI CLI Framework."""
 
 import os
+import traceback
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,6 +25,9 @@ from ai_cli_framework.shortcuts.builtins import register_builtins
 from ai_cli_framework.tools.file_ops import FILE_TOOL_SCHEMAS
 from ai_cli_framework.tools.shell import SHELL_TOOL_SCHEMA
 from ai_cli_framework.tools.web_search import WEB_SEARCH_SCHEMA
+from ai_cli_framework.utils.logger import get_logger
+
+logger = get_logger("tui")
 
 
 class CommandAutocomplete(Static):
@@ -31,12 +35,13 @@ class CommandAutocomplete(Static):
 
     DEFAULT_CSS = """
     CommandAutocomplete {
-        dock: bottom;
+        display: none;
         height: auto;
         max-height: 10;
         background: #313244;
         border: tall $accent 30%;
         padding: 0 1;
+        margin: 0 2;
     }
     """
 
@@ -45,14 +50,15 @@ class CommandAutocomplete(Static):
         self._commands: list[dict] = []
         self._selected_idx: int = 0
         self._matches: list[dict] = []
-        self.display = False
+        self._content_text = "  Type / to see commands"
+
+    def render(self) -> str:
+        return self._content_text
 
     def set_commands(self, commands: list[dict]) -> None:
-        """Set the full list of commands for autocompletion."""
         self._commands = commands
 
     def filter_and_show(self, query: str) -> None:
-        """Filter commands by query and display the dropdown."""
         query_lower = query.lstrip("/").lower()
         matches = [
             c for c in self._commands
@@ -66,65 +72,57 @@ class CommandAutocomplete(Static):
                 seen_names.add(c["name"])
 
         if not matches:
-            self.display = False
+            self.styles.display = "none"
             return
 
         self._selected_idx = 0
         self._matches = matches
-        self._render()
-        self.display = True
-        # Force layout refresh for the container
+        self._update_content()
+        self.styles.display = "block"
+
+    def _update_content(self) -> None:
+        if not self._matches:
+            self._content_text = "  No commands found"
+            return
+
+        lines = []
+        for i, m in enumerate(self._matches):
+            prefix = "▸ " if i == self._selected_idx else "  "
+            name = f"/{m['name']}"
+            help_text = m["help"]
+            lines.append(f"{prefix}{name} {help_text}")
+
+        self._content_text = "\n".join(lines)
         self.refresh(layout=True)
 
-    def _render(self) -> None:
-        """Render matched commands as Rich text."""
-        from rich.text import Text
-
-        lines: list[Text] = []
-        for i, m in enumerate(self._matches):
-            line = Text()
-            prefix = "▸ " if i == self._selected_idx else "  "
-            line.append(prefix)
-            line.append(f"/{m['name']}", style="bold green" if i == self._selected_idx else "cyan")
-            line.append(" ")
-            line.append(m["help"], style="dim")
-            lines.append(line)
-
-        if lines:
-            result = Text("\n").join(lines)
-        else:
-            result = Text()
-        self.update(result)
-
     def navigate(self, direction: int) -> str | None:
-        """Move selection up (-1) or down (+1). Returns the selected command text."""
         if not self._matches:
             return None
         self._selected_idx = (self._selected_idx + direction) % len(self._matches)
-        self._render()
+        self._update_content()
         return f"/{self._matches[self._selected_idx]['name']}"
 
     def get_selected(self) -> str | None:
-        """Get the currently selected command text."""
         if not hasattr(self, "_matches") or not self._matches:
             return None
         return f"/{self._matches[self._selected_idx]['name']}"
 
     def hide(self) -> None:
-        """Hide the autocomplete panel."""
-        self.display = False
+        self.styles.display = "none"
         self._matches = []
         self._selected_idx = 0
 
 
 class CommandInput(Input):
-    """Input widget that intercepts ↑/↓/Tab/Esc for autocomplete navigation."""
+    """Input widget that intercepts ↑/↓/Tab/Esc/Enter for autocomplete navigation."""
 
     async def _on_key(self, event: events.Key) -> None:
-        """Intercept navigation keys when autocomplete is visible."""
-        ac_nav_keys = {"up", "down", "tab", "escape"}
+        ac_nav_keys = {"up", "down", "tab", "escape", "enter"}
         app = self.app
-        ac_visible = hasattr(app, "autocomplete") and app.autocomplete.display
+        ac_visible = (
+            hasattr(app, "autocomplete") 
+            and app.autocomplete.styles.display != "none"
+        )
 
         if event.key in ac_nav_keys and ac_visible:
             event.stop()
@@ -142,22 +140,21 @@ class CommandInput(Input):
                         self.value = selected
                         self.cursor_position = len(selected)
                     app._ac_suppressed = True
-                elif event.key == "tab":
+                elif event.key in ("tab", "enter"):
                     selected = app.autocomplete.get_selected()
                     if selected:
                         new_val = selected + " "
                         self.value = new_val
                         self.cursor_position = len(new_val)
                     app.autocomplete.hide()
-                    # Suppress the next Changed event to prevent re-showing
                     app._ac_suppressed = True
                 elif event.key == "escape":
                     app.autocomplete.hide()
+                    app._ac_suppressed = True
             finally:
                 app._ac_updating = False
             return
 
-        # Call parent for normal key handling
         await super()._on_key(event)
 
 
@@ -187,19 +184,12 @@ def setup_tools(registry: ToolRegistry):
 class ChatLog(RichLog):
     """RichLog configured for chat output with markup support."""
 
-    DEFAULT_CSS = """
-    ChatLog {
-        overflow-y: auto;
-    }
-    """
-
     def __init__(self, *args, **kwargs):
         super().__init__(
             highlight=True,
             markup=True,
             wrap=True,
             auto_scroll=True,
-            min_width=1,
             *args,
             **kwargs,
         )
@@ -322,7 +312,8 @@ class HelpProvider(Provider):
         lines = ["[bold white]Available Commands:[/]", ""]
         try:
             shortcuts = aishell.shortcut_ctx.shortcuts.get_all()
-        except Exception:
+        except Exception as e:
+            logger.error(f"Failed to get shortcuts: {e}", exc_info=True)
             aishell._write("[bold red]Shortcuts not available.[/]")
             aishell._write("")
             return
@@ -445,31 +436,15 @@ class AIShell(App):
             agent_bar.update("[dim]●[/] Agent mode: [dim]OFF[/] — chat only.  Type [bold]/agent on[/] to enable")
 
     def _write(self, text: str = "") -> None:
-        """Write text to the chat log."""
-        self.chat_log.write(text)
+        self.chat_log.write(text, expand=True)
 
     def _write_user(self, text: str) -> None:
-        """Write user message right-aligned, no visible border."""
-        width = self.console.width or 80
-        lines = text.split("\n")
-        max_len = max(Text(line).cell_len for line in lines) + 4  # +4 for "你："
-        # ChatLog margin takes 6 chars (3 each side), leave 2 chars right margin
-        indent = max(width - max_len - 8, 0)
-        indent_str = " " * indent
-        for i, line in enumerate(lines):
-            t = Text()
-            if i == 0:
-                t.append(indent_str)
-                t.append("你：", style="bold blue")
-                t.append(line)
-            else:
-                t.append(indent_str + "    ")
-                t.append(line)
-            self.chat_log.write(t)
+        self._write("")
+        self._write(f"[bold blue on grey11] 你：[/][white on grey11] {text} [/]")
 
     def _write_assistant(self) -> None:
-        """Write assistant label left-aligned."""
-        self._write("[bold green]Assistant:[/]")
+        self._write("")
+        self._write("[bold green on grey19] 🤖 Assistant：[/]")
 
     def _write_welcome(self):
         self._write("")
@@ -534,43 +509,30 @@ class AIShell(App):
         """Run the agent in a background thread and stream output."""
         self._stream_response(user_input)
 
+    def _write_stream(self, text: str) -> None:
+        self.chat_log.write(text, expand=True)
+
     @work(exclusive=True, thread=True)
     def _stream_response(self, user_input: str) -> None:
-        """Stream agent response to the chat log."""
         try:
             history = self.session.get_history()
             gen = self.agent.run(user_input, history=history)
 
-            self.call_from_thread(self._write_assistant)
-
             response_text = ""
-            buffer = ""
-            buffer_count = 0
-
             for token in gen:
                 response_text += token
-                buffer += token
-                buffer_count += 1
 
-                if buffer_count >= 10:
-                    self.call_from_thread(self.chat_log.write, buffer)
-                    buffer = ""
-                    buffer_count = 0
+            self.call_from_thread(self._write_assistant)
+            self.call_from_thread(self._write_stream, response_text)
+            self.call_from_thread(self._write_stream, "")
 
-            if buffer:
-                self.call_from_thread(self.chat_log.write, buffer)
-
-            # Add a newline after the response
-            self.call_from_thread(self.chat_log.write, "")
-
-            # Save to history on main thread
             self.call_from_thread(self._save_and_resume, user_input, response_text)
 
         except Exception as e:
+            logger.error(f"Stream response error: {e}", exc_info=True)
             self.call_from_thread(self._error_and_resume, str(e))
 
     def _save_and_resume(self, user_input: str, response_text: str) -> None:
-        """Save conversation history and re-enable input."""
         self.session.add_message("user", user_input)
         if response_text.strip():
             self.session.add_message("assistant", response_text)
@@ -580,7 +542,6 @@ class AIShell(App):
         self.input_bar.focus()
 
     def _error_and_resume(self, error: str) -> None:
-        """Display error and re-enable input."""
         self._write(f"[bold red]Error:[/] {error}")
         self._write("")
         self._processing = False

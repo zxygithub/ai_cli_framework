@@ -46,12 +46,12 @@ $background: $surface;
     height: 1fr;
     background: $surface;
     padding: 0 2;
+    width: 1fr;
 }
 
 #input-container {
     dock: bottom;
     height: auto;
-    max-height: 14;
     padding: 0;
     background: $surface;
     border-top: solid $primary;
@@ -59,27 +59,27 @@ $background: $surface;
 
 #input-bar {
     width: 1fr;
-    height: auto;
-    margin: 0 2;
-    padding: 0;
+    height: 3;
+    margin: 0;
+    padding: 0 2;
 }
 
 CommandInput {
     width: 1fr;
-    height: auto;
-    margin: 0 2;
-    padding: 0;
+    height: 3;
+    margin: 0;
+    padding: 0 2;
 }
 
 CommandAutocomplete {
-    layout: vertical;
-    overflow-y: auto;
-}
-
-CommandAutocomplete #ac-content {
-    width: 1fr;
+    display: none;
     height: auto;
+    max-height: 10;
+    background: #313244;
+    border: tall $accent 30%;
     padding: 0 1;
+    margin: 0 2;
+    overflow-y: auto;
 }
 
 #footer-row {
