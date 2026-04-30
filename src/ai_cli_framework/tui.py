@@ -12,6 +12,8 @@ from textual.widgets import Footer, Input, RichLog, Static
 from textual.binding import Binding
 from textual.command import Provider, Hit, Hits
 from textual import work
+from textual import events
+from textual import on
 
 from ai_cli_framework.core.config import Config
 from ai_cli_framework.core.llm_client import LLMClient
@@ -22,6 +24,141 @@ from ai_cli_framework.shortcuts.builtins import register_builtins
 from ai_cli_framework.tools.file_ops import FILE_TOOL_SCHEMAS
 from ai_cli_framework.tools.shell import SHELL_TOOL_SCHEMA
 from ai_cli_framework.tools.web_search import WEB_SEARCH_SCHEMA
+
+
+class CommandAutocomplete(Static):
+    """Dropdown panel that shows command suggestions."""
+
+    DEFAULT_CSS = """
+    CommandAutocomplete {
+        dock: bottom;
+        height: auto;
+        max-height: 10;
+        background: #313244;
+        border: tall $accent 30%;
+        padding: 0 1;
+    }
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._commands: list[dict] = []
+        self._selected_idx: int = 0
+        self._matches: list[dict] = []
+        self.display = False
+
+    def set_commands(self, commands: list[dict]) -> None:
+        """Set the full list of commands for autocompletion."""
+        self._commands = commands
+
+    def filter_and_show(self, query: str) -> None:
+        """Filter commands by query and display the dropdown."""
+        query_lower = query.lstrip("/").lower()
+        matches = [
+            c for c in self._commands
+            if c["name"].startswith(query_lower)
+            or any(a.startswith(query_lower) for a in c.get("aliases", []))
+        ]
+        seen_names = {m["name"] for m in matches}
+        for c in self._commands:
+            if c["name"] not in seen_names and query_lower in c["name"].lower():
+                matches.append(c)
+                seen_names.add(c["name"])
+
+        if not matches:
+            self.display = False
+            return
+
+        self._selected_idx = 0
+        self._matches = matches
+        self._render()
+        self.display = True
+        # Force layout refresh for the container
+        self.refresh(layout=True)
+
+    def _render(self) -> None:
+        """Render matched commands as Rich text."""
+        from rich.text import Text
+
+        lines: list[Text] = []
+        for i, m in enumerate(self._matches):
+            line = Text()
+            prefix = "▸ " if i == self._selected_idx else "  "
+            line.append(prefix)
+            line.append(f"/{m['name']}", style="bold green" if i == self._selected_idx else "cyan")
+            line.append(" ")
+            line.append(m["help"], style="dim")
+            lines.append(line)
+
+        if lines:
+            result = Text("\n").join(lines)
+        else:
+            result = Text()
+        self.update(result)
+
+    def navigate(self, direction: int) -> str | None:
+        """Move selection up (-1) or down (+1). Returns the selected command text."""
+        if not self._matches:
+            return None
+        self._selected_idx = (self._selected_idx + direction) % len(self._matches)
+        self._render()
+        return f"/{self._matches[self._selected_idx]['name']}"
+
+    def get_selected(self) -> str | None:
+        """Get the currently selected command text."""
+        if not hasattr(self, "_matches") or not self._matches:
+            return None
+        return f"/{self._matches[self._selected_idx]['name']}"
+
+    def hide(self) -> None:
+        """Hide the autocomplete panel."""
+        self.display = False
+        self._matches = []
+        self._selected_idx = 0
+
+
+class CommandInput(Input):
+    """Input widget that intercepts ↑/↓/Tab/Esc for autocomplete navigation."""
+
+    async def _on_key(self, event: events.Key) -> None:
+        """Intercept navigation keys when autocomplete is visible."""
+        ac_nav_keys = {"up", "down", "tab", "escape"}
+        app = self.app
+        ac_visible = hasattr(app, "autocomplete") and app.autocomplete.display
+
+        if event.key in ac_nav_keys and ac_visible:
+            event.stop()
+            app._ac_updating = True
+            try:
+                if event.key == "up":
+                    selected = app.autocomplete.navigate(-1)
+                    if selected:
+                        self.value = selected
+                        self.cursor_position = len(selected)
+                    app._ac_suppressed = True
+                elif event.key == "down":
+                    selected = app.autocomplete.navigate(1)
+                    if selected:
+                        self.value = selected
+                        self.cursor_position = len(selected)
+                    app._ac_suppressed = True
+                elif event.key == "tab":
+                    selected = app.autocomplete.get_selected()
+                    if selected:
+                        new_val = selected + " "
+                        self.value = new_val
+                        self.cursor_position = len(new_val)
+                    app.autocomplete.hide()
+                    # Suppress the next Changed event to prevent re-showing
+                    app._ac_suppressed = True
+                elif event.key == "escape":
+                    app.autocomplete.hide()
+            finally:
+                app._ac_updating = False
+            return
+
+        # Call parent for normal key handling
+        await super()._on_key(event)
 
 
 def setup_tools(registry: ToolRegistry):
@@ -229,6 +366,8 @@ class AIShell(App):
         super().__init__(**kwargs)
         self._app_ctx = app_context
         self._processing = False
+        self._ac_updating = False  # Flag: skip autocomplete during programmatic input update
+        self._ac_suppressed = False  # Flag: suppress next Changed event for autocomplete
 
     def compose(self) -> ComposeResult:
         yield Container(
@@ -238,7 +377,8 @@ class AIShell(App):
         )
         yield ChatLog(id="chat-log")
         yield Container(
-            Input(id="input-bar", placeholder="Type a message or /help..."),
+            CommandAutocomplete(id="cmd-autocomplete"),
+            CommandInput(id="input-bar", placeholder="Type a message or /help..."),
             id="input-container",
         )
         yield Container(
@@ -257,7 +397,22 @@ class AIShell(App):
         self.shortcut_ctx = self._app_ctx.shortcut_ctx
 
         self.chat_log = self.query_one("#chat-log", ChatLog)
-        self.input_bar = self.query_one("#input-bar", Input)
+        self.input_bar = self.query_one("#input-bar", CommandInput)
+        self.autocomplete = self.query_one("#cmd-autocomplete", CommandAutocomplete)
+
+        # Build command list for autocomplete
+        cmd_list = []
+        seen = set()
+        for sc in self.shortcuts.get_all():
+            if sc.name not in seen:
+                seen.add(sc.name)
+                cmd_list.append({
+                    "name": sc.name,
+                    "help": sc.help_text,
+                    "aliases": sc.aliases,
+                    "usage": sc.usage,
+                })
+        self.autocomplete.set_commands(cmd_list)
 
         # Force screen to fill the entire terminal and match background
         self.screen.styles.width = "100%"
@@ -319,8 +474,21 @@ class AIShell(App):
     def _write_welcome(self):
         self._write("")
 
+    @on(Input.Changed, "#input-bar")
+    def _on_input_changed(self, event: Input.Changed) -> None:
+        """Update autocomplete visibility on input change."""
+        if self._ac_updating or self._ac_suppressed:
+            self._ac_suppressed = False
+            return
+        text = event.value.strip()
+        if text.startswith("/"):
+            self.autocomplete.filter_and_show(text)
+        else:
+            self.autocomplete.hide()
+
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Handle Enter key in the input bar."""
+        self.autocomplete.hide()
         text = event.value.strip()
         if not text or self._processing:
             return
@@ -355,6 +523,7 @@ class AIShell(App):
             self._write(f"[bold yellow]Warning:[/] Unknown command: '{text}'. Type /help for available commands.")
             self._write("")
 
+        self.autocomplete.hide()
         self._update_header()
         self._update_agent_bar()
         self._processing = False
@@ -407,6 +576,7 @@ class AIShell(App):
             self.session.add_message("assistant", response_text)
         self._processing = False
         self.input_bar.disabled = False
+        self.autocomplete.hide()
         self.input_bar.focus()
 
     def _error_and_resume(self, error: str) -> None:
@@ -415,4 +585,5 @@ class AIShell(App):
         self._write("")
         self._processing = False
         self.input_bar.disabled = False
+        self.autocomplete.hide()
         self.input_bar.focus()

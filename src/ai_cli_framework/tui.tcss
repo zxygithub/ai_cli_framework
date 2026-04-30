@@ -50,7 +50,8 @@ $background: $surface;
 
 #input-container {
     dock: bottom;
-    height: 5;
+    height: auto;
+    max-height: 14;
     padding: 0;
     background: $surface;
     border-top: solid $primary;
@@ -61,6 +62,24 @@ $background: $surface;
     height: auto;
     margin: 0 2;
     padding: 0;
+}
+
+CommandInput {
+    width: 1fr;
+    height: auto;
+    margin: 0 2;
+    padding: 0;
+}
+
+CommandAutocomplete {
+    layout: vertical;
+    overflow-y: auto;
+}
+
+CommandAutocomplete #ac-content {
+    width: 1fr;
+    height: auto;
+    padding: 0 1;
 }
 
 #footer-row {
