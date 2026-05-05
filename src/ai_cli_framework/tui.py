@@ -3,7 +3,7 @@
 
 import os
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from rich.text import Text
@@ -17,14 +17,12 @@ from textual import events
 from textual import on
 
 from ai_cli_framework.core.config import Config
-from ai_cli_framework.core.llm_client import LLMClient
+from ai_cli_framework.core.llm_client import LLMClient, LLMMessage
 from ai_cli_framework.core.agent import Agent, ToolRegistry
 from ai_cli_framework.core.session import Session
 from ai_cli_framework.shortcuts.registry import ShortcutContext, ShortcutRegistry
 from ai_cli_framework.shortcuts.builtins import register_builtins
-from ai_cli_framework.tools.file_ops import FILE_TOOL_SCHEMAS
-from ai_cli_framework.tools.shell import SHELL_TOOL_SCHEMA
-from ai_cli_framework.tools.web_search import WEB_SEARCH_SCHEMA
+from ai_cli_framework.tools.loader import load_builtin_tools
 from ai_cli_framework.utils.logger import get_logger
 
 logger = get_logger("tui")
@@ -114,13 +112,13 @@ class CommandAutocomplete(Static):
 
 
 class CommandInput(Input):
-    """Input widget that intercepts ↑/↓/Tab/Esc/Enter for autocomplete navigation."""
+    """Input widget that intercepts up/down/Tab/Esc/Enter for autocomplete navigation."""
 
     async def _on_key(self, event: events.Key) -> None:
         ac_nav_keys = {"up", "down", "tab", "escape", "enter"}
         app = self.app
         ac_visible = (
-            hasattr(app, "autocomplete") 
+            hasattr(app, "autocomplete")
             and app.autocomplete.styles.display != "none"
         )
 
@@ -158,29 +156,6 @@ class CommandInput(Input):
         await super()._on_key(event)
 
 
-def setup_tools(registry: ToolRegistry):
-    """Register all built-in tools."""
-    for tool_def in FILE_TOOL_SCHEMAS:
-        registry.register(
-            name=tool_def["name"],
-            func=tool_def["function"],
-            description=tool_def["description"],
-            parameters=tool_def["parameters"],
-        )
-    registry.register(
-        name=SHELL_TOOL_SCHEMA["name"],
-        func=SHELL_TOOL_SCHEMA["function"],
-        description=SHELL_TOOL_SCHEMA["description"],
-        parameters=SHELL_TOOL_SCHEMA["parameters"],
-    )
-    registry.register(
-        name=WEB_SEARCH_SCHEMA["name"],
-        func=WEB_SEARCH_SCHEMA["function"],
-        description=WEB_SEARCH_SCHEMA["description"],
-        parameters=WEB_SEARCH_SCHEMA["parameters"],
-    )
-
-
 class ChatLog(RichLog):
     """RichLog configured for chat output with markup support."""
 
@@ -198,6 +173,7 @@ class ChatLog(RichLog):
 @dataclass
 class AppContext:
     """Carries initialized state into the TUI."""
+
     config: Config = None
     llm: LLMClient = None
     agent: Agent = None
@@ -205,6 +181,7 @@ class AppContext:
     shortcuts: ShortcutRegistry = None
     shortcut_ctx: ShortcutContext = None
     prompt: str = None
+    _tool_functions: dict = field(default_factory=dict)
 
 
 def build_context(
@@ -220,6 +197,7 @@ def build_context(
     if no_stream:
         cfg._data["llm"]["stream"] = False
 
+    # Validate API key — fall back to env var (consistent with cli.py)
     api_key = cfg.llm.get("api_key", "")
     if not api_key:
         api_key = os.environ.get("OPENAI_API_KEY", "")
@@ -236,21 +214,16 @@ def build_context(
     history_path = os.path.expanduser(cfg.history.get("file", "~/.ai_cli_history.json"))
     session = Session(history_path)
 
+    # Initialize tool registry using shared loader
     agent_tools = ToolRegistry()
-    setup_tools(agent_tools)
-
-    # Build a map of tool name -> function for later registration
-    tool_functions = {
-        tool_def["name"]: tool_def["function"]
-        for tool_def in FILE_TOOL_SCHEMAS
-    }
-    tool_functions[SHELL_TOOL_SCHEMA["name"]] = SHELL_TOOL_SCHEMA["function"]
-    tool_functions[WEB_SEARCH_SCHEMA["name"]] = WEB_SEARCH_SCHEMA["function"]
+    tool_functions = load_builtin_tools(agent_tools)
 
     agent = Agent(
         llm_client=llm,
+        tool_registry=agent_tools if agent_mode_flag else None,
         system_prompt=cfg.agent.get("system_prompt", "You are a helpful AI assistant."),
         max_iterations=cfg.agent.get("max_iterations", 10),
+        show_tool_calls=True,  # Always show tool calls in TUI
     )
 
     shortcuts = ShortcutRegistry()
@@ -262,19 +235,22 @@ def build_context(
         agent=agent,
         session=session,
         shortcuts=shortcuts,
+        _tool_functions=tool_functions,
     )
-    ctx._tool_functions = tool_functions
 
     def _enable_agent_mode():
-        for schema in agent_tools.get_schemas():
-            func_info = schema["function"]
-            func = tool_functions[func_info["name"]]
-            agent.tools.register(
-                name=func_info["name"],
-                func=func,
-                description=func_info["description"],
-                parameters=func_info["parameters"],
-            )
+        agent.tools = ToolRegistry()
+        for name, func in tool_functions.items():
+            # Re-register from persisted function mapping
+            for schema in agent_tools.get_schemas():
+                if schema["function"]["name"] == name:
+                    agent.tools.register(
+                        name=name,
+                        func=func,
+                        description=schema["function"]["description"],
+                        parameters=schema["function"]["parameters"],
+                    )
+                    break
 
     def _disable_agent_mode():
         agent.tools = ToolRegistry()
@@ -357,8 +333,8 @@ class AIShell(App):
         super().__init__(**kwargs)
         self._app_ctx = app_context
         self._processing = False
-        self._ac_updating = False  # Flag: skip autocomplete during programmatic input update
-        self._ac_suppressed = False  # Flag: suppress next Changed event for autocomplete
+        self._ac_updating = False
+        self._ac_suppressed = False
 
     def compose(self) -> ComposeResult:
         yield Container(
@@ -440,11 +416,11 @@ class AIShell(App):
 
     def _write_user(self, text: str) -> None:
         self._write("")
-        self._write(f"[bold blue on grey11] 你：[/][white on grey11] {text} [/]")
+        self._write(f"[bold blue on grey11] You: [/][white on grey11] {text} [/]")
 
     def _write_assistant(self) -> None:
         self._write("")
-        self._write("[bold green on grey19] 🤖 Assistant：[/]")
+        self._write("[bold green on grey19] Assistant: [/]")
 
     def _write_welcome(self):
         self._write("")
@@ -509,33 +485,60 @@ class AIShell(App):
         """Run the agent in a background thread and stream output."""
         self._stream_response(user_input)
 
-    def _write_stream(self, text: str) -> None:
-        self.chat_log.write(text, expand=True)
-
     @work(exclusive=True, thread=True)
     def _stream_response(self, user_input: str) -> None:
+        """Stream agent response with real-time tool-call visibility."""
         try:
             history = self.session.get_history()
             gen = self.agent.run(user_input, history=history)
 
             response_text = ""
+            # Write tokens in batches for real-time feedback while avoiding
+            # line-break issues from per-token writes (ISSUE #33 / #14)
+            batch = ""
+            BATCH_SIZE = 20  # characters per batch
+
             for token in gen:
                 response_text += token
+                batch += token
+                if len(batch) >= BATCH_SIZE:
+                    self.call_from_thread(self.chat_log.write, batch, expand=True)
+                    batch = ""
+
+            # Flush remaining batch
+            if batch:
+                self.call_from_thread(self.chat_log.write, batch, expand=True)
 
             self.call_from_thread(self._write_assistant)
-            self.call_from_thread(self._write_stream, response_text)
-            self.call_from_thread(self._write_stream, "")
+            self.call_from_thread(self._write, "")
 
-            self.call_from_thread(self._save_and_resume, user_input, response_text)
+            # Save full conversation including tool interactions
+            self.call_from_thread(
+                self._save_conversation, user_input, response_text
+            )
 
         except Exception as e:
             logger.error(f"Stream response error: {e}", exc_info=True)
             self.call_from_thread(self._error_and_resume, str(e))
 
-    def _save_and_resume(self, user_input: str, response_text: str) -> None:
+    def _save_conversation(self, user_input: str, response_text: str) -> None:
+        """Save conversation with full tool interaction history."""
         self.session.add_message("user", user_input)
-        if response_text.strip():
-            self.session.add_message("assistant", response_text)
+        for msg in self.agent.last_messages:
+            if msg.role in ("system", "user"):
+                continue
+            if msg.role == "assistant" and msg.tool_calls:
+                self.session.add_message(
+                    "assistant", msg.content or "",
+                    tool_calls=msg.tool_calls,
+                )
+            elif msg.role == "tool":
+                self.session.add_message(
+                    "tool", msg.content,
+                    tool_call_id=msg.tool_call_id,
+                )
+            elif msg.role == "assistant" and not msg.tool_calls:
+                self.session.add_message("assistant", msg.content)
         self._processing = False
         self.input_bar.disabled = False
         self.autocomplete.hide()

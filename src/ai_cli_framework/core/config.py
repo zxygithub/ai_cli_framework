@@ -42,16 +42,25 @@ def load_config(path: Path | str | None = None) -> dict:
 
 
 class Config:
-    """Singleton configuration accessor."""
+    """Singleton configuration accessor with reload support."""
 
     _instance: "Config | None" = None
     _data: dict = {}
+    _config_path: Path | str | None = None
 
     def __new__(cls, config_path: Path | str | None = None):
         if cls._instance is None:
             cls._instance = super().__new__(cls)
-            cls._instance._data = load_config(config_path)
+            cls._instance._load(config_path)
         return cls._instance
+
+    def _load(self, config_path: Path | str | None = None):
+        self._config_path = config_path
+        self._data = load_config(config_path)
+
+    def reload(self, config_path: Path | str | None = None):
+        """Reload configuration from file, allowing path override."""
+        self._load(config_path or self._config_path)
 
     @property
     def llm(self) -> dict:

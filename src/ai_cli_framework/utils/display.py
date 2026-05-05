@@ -30,6 +30,8 @@ def display_assistant_header():
 def display_streaming(text: str):
     """Print streaming text character by character with basic styling."""
     console.print(text, end="", highlight=True)
+    # Ensure immediate flush for real-time streaming display
+    console.file.flush()
 
 
 def display_markdown(text: str):

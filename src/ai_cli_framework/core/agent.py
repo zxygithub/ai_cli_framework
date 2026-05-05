@@ -60,12 +60,20 @@ class Agent:
         system_prompt: str = "You are a helpful AI assistant.",
         max_iterations: int = 10,
         verbose: bool = False,
+        show_tool_calls: bool = True,
     ):
         self.llm = llm_client
-        self.tools = tool_registry or ToolRegistry()
+        self.tools = tool_registry if tool_registry is not None else ToolRegistry()
         self.system_prompt = system_prompt
         self.max_iterations = max_iterations
         self.verbose = verbose
+        self.show_tool_calls = show_tool_calls
+        self._last_messages: list[LLMMessage] = []
+
+    @property
+    def last_messages(self) -> list[LLMMessage]:
+        """Return the full message list from the last agent run, including tool interactions."""
+        return self._last_messages
 
     def run(
         self,
@@ -80,6 +88,9 @@ class Agent:
         2. If LLM returns tool calls, execute them
         3. Feed tool results back to LLM
         4. Repeat until no more tool calls or max_iterations
+
+        After completion, self.last_messages contains the full message history
+        including all tool call/tool result messages for persistence.
         """
         messages: list[LLMMessage] = []
 
@@ -132,7 +143,8 @@ class Agent:
                 except json.JSONDecodeError:
                     func_args = {}
 
-                if self.verbose:
+                # Show tool call status regardless of verbose mode
+                if self.show_tool_calls or self.verbose:
                     yield f"\n[Tool: {func_name}({json.dumps(func_args, ensure_ascii=False)})]"
 
                 result = self.tools.execute(func_name, func_args)
@@ -143,6 +155,9 @@ class Agent:
                         tool_call_id=tc["id"],
                     )
                 )
+
+        # Store full message history for persistence
+        self._last_messages = messages
 
         if response and not response.tool_calls:
             return

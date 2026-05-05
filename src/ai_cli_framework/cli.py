@@ -9,14 +9,12 @@ import click
 from rich.prompt import Prompt
 
 from ai_cli_framework.core.config import Config
-from ai_cli_framework.core.llm_client import LLMClient
+from ai_cli_framework.core.llm_client import LLMClient, LLMMessage
 from ai_cli_framework.core.agent import Agent, ToolRegistry
 from ai_cli_framework.core.session import Session
 from ai_cli_framework.shortcuts.registry import ShortcutContext, ShortcutRegistry
 from ai_cli_framework.shortcuts.builtins import register_builtins
-from ai_cli_framework.tools.file_ops import FILE_TOOL_SCHEMAS
-from ai_cli_framework.tools.shell import SHELL_TOOL_SCHEMA
-from ai_cli_framework.tools.web_search import WEB_SEARCH_SCHEMA
+from ai_cli_framework.tools.loader import load_builtin_tools
 from ai_cli_framework.utils.display import (
     console,
     display_welcome,
@@ -41,11 +39,23 @@ class CLIContext:
         self.shortcuts: ShortcutRegistry | None = None
         self.shortcut_ctx: ShortcutContext | None = None
         self.agent_tools: ToolRegistry | None = None
+        self._tool_functions: dict[str, callable] = {}
 
     def enable_agent_mode(self):
         """Enable agent mode with tool access."""
-        if self.agent_tools:
-            self.agent.tools = self.agent_tools
+        if self.agent_tools and self._tool_functions:
+            # Re-register tools from persisted function mapping
+            self.agent.tools = ToolRegistry()
+            for schema in self.agent_tools.get_schemas():
+                func_info = schema["function"]
+                func = self._tool_functions.get(func_info["name"])
+                if func:
+                    self.agent.tools.register(
+                        name=func_info["name"],
+                        func=func,
+                        description=func_info["description"],
+                        parameters=func_info["parameters"],
+                    )
 
     def disable_agent_mode(self):
         """Disable agent mode (chat-only)."""
@@ -58,31 +68,6 @@ class CLIContext:
 
 # Global app context
 ctx = CLIContext()
-
-
-def setup_tools(registry: ToolRegistry):
-    """Register all built-in tools."""
-    for tool_def in FILE_TOOL_SCHEMAS:
-        registry.register(
-            name=tool_def["name"],
-            func=tool_def["function"],
-            description=tool_def["description"],
-            parameters=tool_def["parameters"],
-        )
-
-    registry.register(
-        name=SHELL_TOOL_SCHEMA["name"],
-        func=SHELL_TOOL_SCHEMA["function"],
-        description=SHELL_TOOL_SCHEMA["description"],
-        parameters=SHELL_TOOL_SCHEMA["parameters"],
-    )
-
-    registry.register(
-        name=WEB_SEARCH_SCHEMA["name"],
-        func=WEB_SEARCH_SCHEMA["function"],
-        description=WEB_SEARCH_SCHEMA["description"],
-        parameters=WEB_SEARCH_SCHEMA["parameters"],
-    )
 
 
 def handle_input(text: str) -> None:
@@ -116,10 +101,24 @@ def handle_input(text: str) -> None:
         if response_text:
             console.print()
 
-        # Save to history
+        # Save full conversation including tool interactions
         ctx.session.add_message("user", text)
-        if response_text.strip():
-            ctx.session.add_message("assistant", response_text)
+        for msg in ctx.agent.last_messages:
+            if msg.role in ("system", "user"):
+                continue  # system is re-added every run, user was just added
+            # Save tool-call assistant messages and tool result messages
+            if msg.role == "assistant" and msg.tool_calls:
+                ctx.session.add_message(
+                    "assistant", msg.content or "",
+                    tool_calls=msg.tool_calls,
+                )
+            elif msg.role == "tool":
+                ctx.session.add_message(
+                    "tool", msg.content,
+                    tool_call_id=msg.tool_call_id,
+                )
+            elif msg.role == "assistant" and not msg.tool_calls:
+                ctx.session.add_message("assistant", msg.content)
 
     except Exception as e:
         display_error(str(e))
@@ -174,8 +173,10 @@ def main(config, model, agent_mode_flag, prompt, no_stream):
         if no_stream:
             cfg._data["llm"]["stream"] = False
 
-        # Validate API key
+        # Validate API key — fall back to env var (matching tui.py behavior)
         api_key = cfg.llm.get("api_key", "")
+        if not api_key:
+            api_key = os.environ.get("OPENAI_API_KEY", "")
         if not api_key:
             console.print("\n[bold red]Error:[/] No API key configured.")
             console.print(
@@ -198,12 +199,13 @@ def main(config, model, agent_mode_flag, prompt, no_stream):
         history_path = os.path.expanduser(cfg.history.get("file", "~/.ai_cli_history.json"))
         ctx.session = Session(history_path)
 
-        # Initialize tool registry and agent
+        # Initialize tool registry using shared loader
         ctx.agent_tools = ToolRegistry()
-        setup_tools(ctx.agent_tools)
+        ctx._tool_functions = load_builtin_tools(ctx.agent_tools)
 
         ctx.agent = Agent(
             llm_client=ctx.llm,
+            tool_registry=ctx.agent_tools if agent_mode_flag else None,
             system_prompt=cfg.agent.get("system_prompt", "You are a helpful AI assistant."),
             max_iterations=cfg.agent.get("max_iterations", 10),
         )

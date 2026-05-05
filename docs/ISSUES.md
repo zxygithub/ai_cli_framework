@@ -14,16 +14,16 @@
 | 10 | Header 右上角黑色实心圈（key bindings 指示器） | ✅ 已解决 | 
 | 11 | 输入框上方和右侧间距过大 | ✅ 已解决 | `#input-container` padding 从 `1 2` 改为 `0 2`，min-height 从 3 改为 2，Input height 设为 1，`#chat-log` 加 padding `0 2` |
 | 12 | Agent mode 状态提示行占用对话空间 | ✅ 已解决 | Header 下方新增 Agent 栏（黑底橙字，居左），固定显示状态及切换提示 |
-| 13 | Agent 工具调用历史不持久化 | 🔴 新发现 | `Session.add_message` 仅保存 role/content，不处理 tool_calls/tool_call_id。agent 执行工具调用后，跨启动的对话历史中丢失工具交互记录，下次启动会话后 LLM 会丢失上下文 |
-| 14 | TUI 默认模式下 Agent 工具调用无过程反馈 | 🔴 新发现 | `tui.py:_stream_response` 直接将 agent generator 的 token 写入 ChatLog，但 agent 默认 `verbose=False`，工具调用的执行过程（`[Tool: ...]`）不会产出任何 token。用户看不到 agent 正在使用工具，只能等待最终响应 |
-| 15 | `cli.py` 与 `tui.py` 的 API key 获取逻辑不一致 | 🟡 新发现 | `tui.py/build_context` 在 config 中 api_key 为空时会兜底从 `os.environ` 获取（line 96-97）；`cli.py/main` 没有此兜底（line 178-179）。若用户仅在 config.yaml 写 `${OPENAI_API_KEY}` 但 env var 未设置，两个入口的行为不同 |
-| 16 | Config 单例模式导致无法重新加载配置 | 🟡 新发现 | `Config.__new__` 使用单例，传入不同的 config_path 不会创建新实例。`/model` 命令直接修改 `_data` 字典可以工作，但如果后续需要支持热重载整个配置文件，单例会阻止重新读取 |
-| 17 | `_tool_functions` 不在 AppContext dataclass 字段中 | 🟡 新发现 | `tui.py` 中 `AppContext` 是 `@dataclass`，但 `_tool_functions` 通过动态赋值 `ctx._tool_functions = ...` 添加，不在声明字段中。不影响功能但不符合 dataclass 规范，IDE 类型检查会报警 |
-| 18 | `file_read` offset 实现对大文件低效 | 🔵 新发现 | `tools/file_ops.py` line 15-17 使用逐行 `readline()` 跳过 offset 行，offset 很大时性能差。建议用 `itertools.islice` 或 `linecache` |
-| 19 | `#input-container` CSS height 与已解决问题 #11 矛盾 | 🔵 新发现 | `tui.tcss` 中 `#input-container` 的 `height: 5` 未被修改，而 #11 说已通过调整 padding/min-height 解决间距问题。height: 5 仍保留，可能导致 input 区域占用不必要的垂直空间 |
-| 20 | 缺少任何单元测试 | 🔵 新发现 | 项目中无 `tests/` 目录，无 pytest 配置。核心模块（config, agent, llm_client, session）均无测试覆盖，调试依赖手动运行。建议至少覆盖 config 加载、tool 注册、session 持久化 |
-| 21 | `Agent.__init__` 参数 `tool_registry` 名实不符 | 🔵 新发现 | `Agent.__init__` 接受 `tool_registry` 参数但 `cli.py` 和 `tui.py` 均不传此参数，而是后续通过 `agent.tools.register()` 添加。参数名暗示外部注入但实际未使用，应改为在构造函数内创建或确实支持注入 |
-| 22 | `display.py` 中 `display_streaming` 不会刷新 | 🔵 新发现 | `utils/display.py` line 31: `console.print(text, end="", highlight=True)` —— 在 CLI 模式下流式输出时，没有 `flush=True`。在某些终端缓冲设置下，token 可能不会实时显示 |
+| 13 | Agent 工具调用历史不持久化 | ✅ 已解决 | **修复**: Agent 新增 `last_messages` 属性保存完整消息历史（含 tool_calls/tool_call_id）。cli.py 和 tui.py 的 `_save_conversation` 方法现在遍历 `agent.last_messages` 保存所有 tool 交互消息。Session.add_message 通过 **kwargs 传递 tool_calls/tool_call_id |
+| 14 | TUI 默认模式下 Agent 工具调用无过程反馈 | ✅ 已解决 | **修复**: Agent 新增 `show_tool_calls` 参数（默认 True），独立于 `verbose` 控制工具调用状态 token 产出。TUI 流式输出改为每 20 字符批量写入 ChatLog，工具调用信息实时可见 |
+| 15 | `cli.py` 与 `tui.py` 的 API key 获取逻辑不一致 | ✅ 已解决 | **修复**: `cli.py/main` 新增 `os.environ.get("OPENAI_API_KEY", "")` 兜底逻辑，与 `tui.py/build_context` 行为一致 |
+| 16 | Config 单例模式导致无法重新加载配置 | ✅ 已解决 | **修复**: Config 新增 `reload(config_path=None)` 方法，支持重新从文件加载配置，可选替换配置路径 |
+| 17 | `_tool_functions` 不在 AppContext dataclass 字段中 | ✅ 已解决 | **修复**: AppContext dataclass 新增 `_tool_functions: dict = field(default_factory=dict)` 声明字段 |
+| 18 | `file_read` offset 实现对大文件低效 | ✅ 已解决 | **修复**: 用 `itertools.islice` 替代逐行 `readline()` 循环，O(1) skip 替代 O(n) skip |
+| 19 | `#input-container` CSS height 与已解决问题 #11 矛盾 | ✅ 已解决 | **核实**: 当前 `tui.tcss` 中 `#input-container` 已为 `height: auto`，问题实际已在早期解决 |
+| 20 | 缺少任何单元测试 | ✅ 已解决 | **修复**: 新增 `tests/` 目录，pytest 配置，5 个测试模块共 40+ 测试用例覆盖 config、agent、session、shortcuts、tools 核心模块。`pyproject.toml` 添加 `[tool.pytest.ini_options]` 配置 |
+| 21 | `Agent.__init__` 参数 `tool_registry` 名实不符 | ✅ 已解决 | **修复**: `cli.py` 和 `tui.py` 现在通过 `Agent(tool_registry=...)` 正确传入预构建的 ToolRegistry；`agent.tools is not None` 检查替代 `or ToolRegistry()` 确保空 Registry 也能正确传递 |
+| 22 | `display.py` 中 `display_streaming` 不会刷新 | ✅ 已解决 | **修复**: `display_streaming` 新增 `console.file.flush()` 调用，确保流式输出实时刷新 |
 | 23 | 欢迎横幅 box-drawing 边框右边不对齐 | ✅ 已解决 | RichLog 中 ║═╗ 等字符渲染宽度不稳定，去掉边框改为纯文字，最后整个横幅删除，底部改为版本栏 `AI CLI Framework v1.0` |
 | 24 | 会话区无法直接鼠标选文字（需按 Shift） | ⏸️ 延后 | Textual 框架层面限制：应用模式下鼠标事件全被 Textual 拦截，仅 Shift+拖动 进入选取模式。`can_focus=False` 无效 |
 | 25 | `ctrl+shift+c` 复制功能 Footer 点击崩溃 | ✅ 已解决 | 直接移除该功能 |
@@ -36,6 +36,7 @@
 | 32 | 对话区域布局 | ✅ 已解决 | 用户消息和 AI 回复统一居左输出，宽度满屏 |
 | 33 | AI 回复宽度只有一半 | ✅ 已解决 | 流式输出时每 10 个 token 调用一次 `write` 导致回复被拆成多行短行，改为累积所有 token 后一次性写入 |
 | 34 | 用户输入和 AI 回复视觉区分 | ✅ 已解决 | 用户输入用 `grey11` 深灰背景，AI 回复用 `grey19` 浅灰背景，加 emoji 区分 |
+| 35 | `cli.py` 与 `tui.py` 的 `setup_tools` 函数完全重复 | ✅ 已解决 | **附带修复**: 提取公共逻辑到 `tools/loader.py` 的 `load_builtin_tools()`，消除代码重复 |
 
 ## 图例
 

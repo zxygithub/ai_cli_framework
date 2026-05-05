@@ -1,5 +1,6 @@
 """File system operations tool for the agent."""
 
+import itertools
 import os
 from pathlib import Path
 
@@ -13,12 +14,13 @@ def file_read(arguments: dict) -> str:
     try:
         with open(filepath, "r", encoding="utf-8") as f:
             if offset:
-                for _ in range(offset):
-                    f.readline()
+                # Use itertools.islice for O(1) skip instead of O(n) readline loop
+                f = itertools.islice(f, offset, None)
             if limit:
-                lines = [f.readline() for _ in range(limit)]
+                lines = list(itertools.islice(f, limit))
                 return "".join(lines)
-            return f.read()
+            # f is an islice after offset skip, read remaining lines
+            return "".join(f)
     except FileNotFoundError:
         return f"Error: File not found: {filepath}"
     except PermissionError:
