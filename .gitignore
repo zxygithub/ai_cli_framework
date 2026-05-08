@@ -7,3 +7,4 @@ dist/
 .claude/
 .vscode/PythonImportHelper-v2-Completion.json
 .flake8
+.vscode/
